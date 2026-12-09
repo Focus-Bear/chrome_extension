@@ -4,11 +4,23 @@ import {
   computeTimeLeft,
   buildResumedSessionState,
   buildSessionStateFromApp,
+  buildBreakState,
+  sessionStateAfterAppCancel,
+  appStillRunsSession,
   phaseEndAlarmName,
   ALARM_FOCUS_WORK,
   ALARM_FOCUS_BREAK,
+  SESSION_REQUEST,
+  SESSION_EVENT,
+  type FocusSessionState,
 } from "./lib/focus.js";
-import { urlIsBlocklisted, buildBlockedUrl, blocklistFromUpdate } from "./lib/blocklist.js";
+import {
+  urlIsBlocklisted,
+  buildBlockedUrl,
+  blocklistFromUpdate,
+  CHECK_PAGE_BLOCKED_ACTION,
+  type PageBlockCheckResponse,
+} from "./lib/blocklist.js";
 import { browserApi } from "./lib/browserApi.js";
 
 // Fires on a real install or version-upgrade. (only when you first load or bump the version field in manifest.json)
@@ -67,6 +79,36 @@ let nativePort: chrome.runtime.Port | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 declare const browser: typeof chrome | undefined;
 
+// Counts sessions started in this run of the background script. Storage reads are asynchronous, so
+// an alarm can find a new session has started while it was reading the old one's state.
+let sessionGeneration = 0;
+
+/**
+ * Reads the session an alarm fired for. A session that started during the read owns the state by
+ * then, so the old session's alarm must not move it to a break, remove it or cancel it in the app.
+ */
+function readSessionAtAlarm(handleSession: (session: FocusSessionState | undefined) => void) {
+  const generationAtAlarm = sessionGeneration;
+  browserApi.storage.local.get("focusSessionState", ({ focusSessionState }) => {
+    if (generationAtAlarm === sessionGeneration) handleSession(focusSessionState);
+  });
+}
+
+type SessionControlRequest =
+  | typeof SESSION_REQUEST.PAUSE
+  | typeof SESSION_REQUEST.RESUME
+  | typeof SESSION_REQUEST.CANCEL;
+
+/** Passes a pause, resume or cancel on to the app, unless the app has already ended that session. */
+function requestSessionChangeInApp(
+  type: SessionControlRequest,
+  session: FocusSessionState | undefined,
+) {
+  if (nativePort && appStillRunsSession(session)) {
+    nativePort.postMessage({ type });
+  }
+}
+
 function connectNativeHost() {
   try {
     nativePort = browserApi.runtime.connectNative(NATIVE_HOST);
@@ -89,7 +131,8 @@ function connectNativeHost() {
       browserApi.storage.local.set({ blocklist }, () => {
         console.log("[FocusBear] blocklist synced: ", blocklist.length, "entries");
       });
-    } else if (message.type === "SESSION_START") {
+    } else if (message.type === SESSION_EVENT.START) {
+      sessionGeneration++;
       const focusSessionState = buildSessionStateFromApp(message);
       browserApi.alarms.clear(ALARM_FOCUS_WORK);
       browserApi.alarms.clear(ALARM_FOCUS_BREAK);
@@ -99,7 +142,7 @@ function connectNativeHost() {
         });
         console.log("[FocusBear] Session started from app:", message.intention);
       });
-    } else if (message.type === "SESSION_PAUSE") {
+    } else if (message.type === SESSION_EVENT.PAUSE) {
       browserApi.storage.local.get("focusSessionState", (data) => {
         const state = data.focusSessionState;
         if (!state) return;
@@ -109,7 +152,7 @@ function connectNativeHost() {
         browserApi.alarms.clear(ALARM_FOCUS_BREAK);
         console.log("[FocusBear] Session paused from app");
       });
-    } else if (message.type === "SESSION_RESUME") {
+    } else if (message.type === SESSION_EVENT.RESUME) {
       browserApi.storage.local.get("focusSessionState", (data) => {
         const prev = data.focusSessionState;
         if (!prev || prev.isRunning) return;
@@ -120,12 +163,8 @@ function connectNativeHost() {
           console.log("[FocusBear] Session resumed from app");
         });
       });
-    } else if (message.type === "SESSION_CANCEL") {
-      browserApi.alarms.clear(ALARM_FOCUS_WORK);
-      browserApi.alarms.clear(ALARM_FOCUS_BREAK);
-      browserApi.storage.local.remove("focusSessionState", () => {
-        console.log("[FocusBear] Session cancelled from app");
-      });
+    } else if (message.type === SESSION_EVENT.CANCEL) {
+      handleSessionCancelFromApp();
     }
   });
 
@@ -136,6 +175,32 @@ function connectNativeHost() {
   });
 
   nativePort.postMessage({ type: "GET_BLOCKLIST" });
+}
+
+// The Mac and Windows apps have no break: they end their session, with the same SESSION_CANCEL a
+// user's stop sends, when the work period is over. That must not take the extension's break away.
+function handleSessionCancelFromApp() {
+  browserApi.storage.local.get("focusSessionState", ({ focusSessionState }) => {
+    const breakToKeep = sessionStateAfterAppCancel(focusSessionState);
+    if (!breakToKeep) {
+      endSessionCancelledFromApp();
+      return;
+    }
+    if (focusSessionState.onBreak) {
+      browserApi.storage.local.set({ focusSessionState: breakToKeep });
+      return;
+    }
+    browserApi.alarms.clear(ALARM_FOCUS_WORK);
+    startBreak(breakToKeep);
+  });
+}
+
+function endSessionCancelledFromApp() {
+  browserApi.alarms.clear(ALARM_FOCUS_WORK);
+  browserApi.alarms.clear(ALARM_FOCUS_BREAK);
+  browserApi.storage.local.remove("focusSessionState", () => {
+    console.log("[FocusBear] Session cancelled from app");
+  });
 }
 
 function scheduleReconnect() {
@@ -181,43 +246,20 @@ const ALARM_UNFOCUS_PREFIX = "unfocus_";
 
 browserApi.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_FOCUS_WORK) {
-    browserApi.storage.local.get("focusSessionState", ({ focusSessionState }) => {
+    readSessionAtAlarm((focusSessionState) => {
       if (!focusSessionState?.isRunning || focusSessionState.onBreak) return;
-
-      const { breakDuration } = focusSessionState;
-      const now = Date.now();
-      const breakEndTime = now + breakDuration * 1000;
-
-      const updated = {
-        ...focusSessionState,
-        onBreak: true,
-        startTime: now,
-        endTime: breakEndTime,
-        isRunning: true,
-      };
-
-      browserApi.storage.local.set({ focusSessionState: updated }, () => {
-        browserApi.alarms.create(ALARM_FOCUS_BREAK, { when: breakEndTime });
-        showNotification(
-          "focus_work_done_" + Date.now(),
-          "Work phase complete!",
-          "Nice work! Your break has started, let's take a step away from the screen.",
-        );
-        console.log("[FocusBear] Work phase done; break started.");
-      });
+      startBreak(buildBreakState(focusSessionState));
     });
     return;
   }
 
   // Break ended - session complete
   if (alarm.name === ALARM_FOCUS_BREAK) {
-    browserApi.storage.local.get("focusSessionState", ({ focusSessionState }) => {
+    readSessionAtAlarm((focusSessionState) => {
       if (!focusSessionState?.isRunning || !focusSessionState.onBreak) return;
 
+      requestSessionChangeInApp(SESSION_REQUEST.CANCEL, focusSessionState);
       browserApi.storage.local.remove("focusSessionState", () => {
-        if (nativePort) {
-          nativePort.postMessage({ type: "REQUEST_SESSION_CANCEL" });
-        }
         showNotification(
           "focus_session_done_" + Date.now(),
           "Focus session complete!",
@@ -245,6 +287,18 @@ browserApi.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+function startBreak(breakState: FocusSessionState) {
+  browserApi.storage.local.set({ focusSessionState: breakState }, () => {
+    browserApi.alarms.create(ALARM_FOCUS_BREAK, { when: breakState.endTime });
+    showNotification(
+      "focus_work_done_" + Date.now(),
+      "Work phase complete!",
+      "Nice work! Your break has started, let's take a step away from the screen.",
+    );
+    console.log("[FocusBear] Work phase done; break started.");
+  });
+}
+
 // ------------------------------------------------ Focus Session State Management ------------------------------------------------//
 // The Focus Session is the primary, blocking focus state, activated by the Focus Timer.
 
@@ -252,6 +306,7 @@ browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "startFocusSession") {
     const { workDuration, breakDuration, onBreak, task } = request;
 
+    sessionGeneration++;
     const focusSessionState = buildFocusSessionState({
       workDuration,
       breakDuration,
@@ -270,7 +325,7 @@ browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
       // Alert the application as well
       if (!onBreak && nativePort) {
         nativePort.postMessage({
-          type: "REQUEST_SESSION_START",
+          type: SESSION_REQUEST.START,
           durationSeconds: workDuration,
           breakSeconds: breakDuration,
           task: task || "",
@@ -295,9 +350,7 @@ browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
         browserApi.alarms.clear(ALARM_FOCUS_WORK);
         browserApi.alarms.clear(ALARM_FOCUS_BREAK);
 
-        if (nativePort) {
-          nativePort.postMessage({ type: "REQUEST_SESSION_PAUSE" });
-        }
+        requestSessionChangeInApp(SESSION_REQUEST.PAUSE, state);
       }
       sendResponse({ success: true });
     });
@@ -313,9 +366,7 @@ browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
         browserApi.storage.local.set({ focusSessionState }, () => {
           browserApi.alarms.create(phaseEndAlarmName(focusSessionState), { when: endTime });
 
-          if (nativePort) {
-            nativePort.postMessage({ type: "REQUEST_SESSION_RESUME" });
-          }
+          requestSessionChangeInApp(SESSION_REQUEST.RESUME, focusSessionState);
         });
       }
       sendResponse({ success: true });
@@ -326,12 +377,26 @@ browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "resetFocusSession") {
     browserApi.alarms.clear(ALARM_FOCUS_WORK);
     browserApi.alarms.clear(ALARM_FOCUS_BREAK);
-    browserApi.storage.local.remove("focusSessionState", () => {
-      if (nativePort) {
-        nativePort.postMessage({ type: "REQUEST_SESSION_CANCEL" });
-      }
-      sendResponse({ success: true });
+    browserApi.storage.local.get("focusSessionState", ({ focusSessionState }) => {
+      browserApi.storage.local.remove("focusSessionState", () => {
+        requestSessionChangeInApp(SESSION_REQUEST.CANCEL, focusSessionState);
+        sendResponse({ success: true });
+      });
     });
+    return true;
+  }
+
+  if (request.action === CHECK_PAGE_BLOCKED_ACTION) {
+    browserApi.storage.local.get(
+      ["focusSessionState", "blocklist"],
+      ({ focusSessionState, blocklist }) => {
+        const response: PageBlockCheckResponse = {
+          blocked:
+            isFocusActive(focusSessionState) && urlIsBlocklisted(request.url, blocklist).blocked,
+        };
+        sendResponse(response);
+      },
+    );
     return true;
   }
 
