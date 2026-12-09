@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-const browserApi = chrome;
+
+import { browserApi } from "../lib/browserApi.js";
 
 interface UnfocusSession {
   unfocusStart: number;
