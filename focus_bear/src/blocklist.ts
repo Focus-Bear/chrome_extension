@@ -1,19 +1,11 @@
+import type { PageBlockCheckRequest, PageBlockCheckResponse } from "./lib/blocklist.js";
+
 declare const browser: typeof chrome | undefined;
 export const browserApi: typeof chrome =
   typeof browser !== "undefined" ? (browser as typeof chrome) : chrome;
 
 (() => {
   const browserApi = chrome;
-
-  type FocusSessionState = {
-    started?: boolean;
-    onBreak?: boolean;
-  };
-
-  function isInActiveFocusSession(state: FocusSessionState | undefined): boolean {
-    if (!state) return false;
-    return state.started === true && state.onBreak !== true;
-  }
 
   function redirectToBlockedPage(host: string) {
     const blockedUrl = browserApi.runtime.getURL("blocked.html") + "?d=" + encodeURIComponent(host);
@@ -31,18 +23,16 @@ export const browserApi: typeof chrome =
     const blockedPrefix = browserApi.runtime.getURL("blocked.html");
     if (window.location.href.startsWith(blockedPrefix)) return;
 
-    browserApi.storage.local.get(["blocklist", "focusSessionState"], (data) => {
-      const blocklist: string[] = data.blocklist || [];
-      const focusSessionState: FocusSessionState | undefined = data.focusSessionState;
-
-      if (!isInActiveFocusSession(focusSessionState)) return;
-      if (!blocklist.length) return;
-
-      const host = window.location.hostname;
-      const blocked = blocklist.some((site) => site && host.includes(site));
-      if (blocked) {
-        redirectToBlockedPage(host);
-      }
+    // Content scripts are classic scripts: a runtime import would break them, so the background
+    // does the matching and the action name is checked against its type instead of imported.
+    const request: PageBlockCheckRequest = {
+      action: "checkPageBlocked",
+      url: window.location.href,
+    };
+    browserApi.runtime.sendMessage(request, (response: PageBlockCheckResponse | undefined) => {
+      // Reading lastError marks a missing reply (background restarting) as handled.
+      if (browserApi.runtime.lastError || !response?.blocked) return;
+      redirectToBlockedPage(window.location.hostname);
     });
   }
 

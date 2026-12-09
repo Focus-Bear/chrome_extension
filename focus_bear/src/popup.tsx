@@ -10,6 +10,7 @@ import "@radix-ui/themes/styles.css";
 import FocusTimer from "./components/FocusTimer.js";
 
 import { browserApi } from "./lib/browserApi.js";
+import { normalizeHost } from "./lib/blocklist.js";
 
 const storageSet = (values: Record<string, unknown>): Promise<void> =>
   new Promise((resolve) => browserApi.storage.local.set(values, resolve));
@@ -67,16 +68,9 @@ const BlocklistEditor = () => {
     return () => browserApi.storage.onChanged.removeListener(handler);
   }, []);
 
-  const normalizeDomain = (input: string) => {
-    let domain = input.trim().toLowerCase();
-    domain = domain.replace(/^https?:\/\//, "");
-    domain = domain.split("/")[0];
-    return domain;
-  };
-
   const addSite = () => {
     if (inFocusSession || !newSite.trim()) return;
-    const formatted = normalizeDomain(newSite);
+    const formatted = normalizeHost(newSite);
     if (!formatted) {
       setNewSite("");
       return;

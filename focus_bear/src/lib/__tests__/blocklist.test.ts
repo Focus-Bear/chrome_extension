@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { urlIsBlocklisted, buildBlockedUrl, blocklistFromUpdate } from "../blocklist.js";
+import {
+  urlIsBlocklisted,
+  buildBlockedUrl,
+  blocklistFromUpdate,
+  normalizeHost,
+  hostMatchesBlocklistEntry,
+} from "../blocklist.js";
 
 // ─── urlIsBlocklisted ─────────────────────────────────────────────────────────
 
@@ -57,14 +63,83 @@ describe("urlIsBlocklisted", () => {
     expect(result.host).toBe("youtube.com");
   });
 
-  // Matching uses host.includes(site), so short entries match any host that contains them.
-  // This is intentional current behaviour — a test pins it so any future change to stricter
-  // (e.g. exact-domain) matching is a deliberate decision, not an accidental regression.
-  it("substring match: a short entry matches any host that contains it", () => {
-    expect(urlIsBlocklisted("https://youtube.com", ["you"])).toEqual({
+  it("keeps matching a keyword entry anywhere in the hostname", () => {
+    expect(urlIsBlocklisted("https://www.netflix.com/browse", ["netflix"])).toEqual({
       blocked: true,
-      host: "youtube.com",
+      host: "www.netflix.com",
     });
+  });
+
+  it("does not block a site whose name merely ends with a listed domain", () => {
+    expect(urlIsBlocklisted("https://www.netflix.com/browse", ["x.com"]).blocked).toBe(false);
+  });
+
+  it("does not block a page that only mentions a listed domain in its path or query", () => {
+    expect(urlIsBlocklisted("https://example.org/?next=reddit.com", ["reddit.com"]).blocked).toBe(
+      false,
+    );
+  });
+});
+
+// ─── hostMatchesBlocklistEntry ────────────────────────────────────────────────
+
+describe("hostMatchesBlocklistEntry", () => {
+  it.each([
+    ["x.com", "x.com"],
+    ["www.x.com", "x.com"],
+    ["mobile.x.com", "x.com"],
+    ["X.COM", "x.com"],
+    ["x.com.", "x.com"],
+    ["x.com", "X.com"],
+    ["x.com", "www.x.com"],
+    ["x.com", "https://x.com/home"],
+    ["x.com", "http://www.x.com:8080/"],
+    ["x.com", "*.x.com"],
+    ["x.com", " x.com. "],
+    ["old.reddit.com", "reddit.com/r/all?sort=new"],
+    ["news.ycombinator.com", "news"],
+    ["www.netflix.com", "Netflix"],
+    ["www.com", "www.com"],
+  ])("%s is covered by the entry %s", (host, entry) => {
+    expect(hostMatchesBlocklistEntry(host, entry)).toBe(true);
+  });
+
+  it.each([
+    ["netflix.com", "x.com"],
+    ["dropbox.com", "x.com"],
+    ["www.xbox.com", "x.com"],
+    ["fedex.com", "x.com"],
+    ["reddit.com", "t.co"],
+    ["microsoft.com", "t.co"],
+    ["ikea.com", "ea.com"],
+    ["x.com.evil.example", "x.com"],
+    ["x.co", "x.com"],
+    ["com", "x.com"],
+    ["reddit.com", "old.reddit.com"],
+    ["example.com", "www.com"],
+    ["reddit.com", ""],
+    ["reddit.com", "   "],
+    ["reddit.com", "https://"],
+  ])("%s is not covered by the entry %s", (host, entry) => {
+    expect(hostMatchesBlocklistEntry(host, entry)).toBe(false);
+  });
+});
+
+// ─── normalizeHost ────────────────────────────────────────────────────────────
+
+describe("normalizeHost", () => {
+  it.each([
+    ["Reddit.com", "reddit.com"],
+    ["https://www.reddit.com/r/all", "reddit.com"],
+    ["www.reddit.com.", "reddit.com"],
+    ["user:secret@reddit.com:8443/path", "reddit.com"],
+    ["reddit.com?tab=hot", "reddit.com"],
+    ["*.reddit.com", "reddit.com"],
+    ["www.com", "www.com"],
+    ["netflix", "netflix"],
+    ["  ", ""],
+  ])("reduces %s to %s", (value, host) => {
+    expect(normalizeHost(value)).toBe(host);
   });
 });
 

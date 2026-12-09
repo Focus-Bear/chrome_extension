@@ -8,7 +8,13 @@ import {
   ALARM_FOCUS_WORK,
   ALARM_FOCUS_BREAK,
 } from "./lib/focus.js";
-import { urlIsBlocklisted, buildBlockedUrl, blocklistFromUpdate } from "./lib/blocklist.js";
+import {
+  urlIsBlocklisted,
+  buildBlockedUrl,
+  blocklistFromUpdate,
+  CHECK_PAGE_BLOCKED_ACTION,
+  type PageBlockCheckResponse,
+} from "./lib/blocklist.js";
 import { browserApi } from "./lib/browserApi.js";
 
 // Fires on a real install or version-upgrade. (only when you first load or bump the version field in manifest.json)
@@ -332,6 +338,20 @@ browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }
       sendResponse({ success: true });
     });
+    return true;
+  }
+
+  if (request.action === CHECK_PAGE_BLOCKED_ACTION) {
+    browserApi.storage.local.get(
+      ["focusSessionState", "blocklist"],
+      ({ focusSessionState, blocklist }) => {
+        const response: PageBlockCheckResponse = {
+          blocked:
+            isFocusActive(focusSessionState) && urlIsBlocklisted(request.url, blocklist).blocked,
+        };
+        sendResponse(response);
+      },
+    );
     return true;
   }
 
