@@ -5,6 +5,10 @@ import {
   computeTimeLeft,
   buildResumedSessionState,
   buildSessionStateFromApp,
+  buildBreakState,
+  sessionStateAfterAppCancel,
+  appStillRunsSession,
+  WORK_END_TOLERANCE_SECONDS,
   phaseEndAlarmName,
   ALARM_FOCUS_WORK,
   ALARM_FOCUS_BREAK,
@@ -231,5 +235,116 @@ describe("buildSessionStateFromApp", () => {
     expect(state.workDuration).toBe(1500);
     expect(state.breakDuration).toBe(0);
     expect(phaseEndAlarmName(state)).toBe(ALARM_FOCUS_WORK);
+  });
+});
+
+// ─── SESSION_CANCEL from the app ──────────────────────────────────────────────
+
+describe("sessionStateAfterAppCancel", () => {
+  const STARTED_AT = 1_000_000;
+  const WORK_SECONDS = 25 * 60;
+  const BREAK_SECONDS = 5 * 60;
+  const WORK_ENDS_AT = STARTED_AT + WORK_SECONDS * 1000;
+  const TOLERANCE_MS = WORK_END_TOLERANCE_SECONDS * 1000;
+
+  const workSession = buildFocusSessionState({
+    workDuration: WORK_SECONDS,
+    breakDuration: BREAK_SECONDS,
+    onBreak: false,
+    now: STARTED_AT,
+  });
+
+  it("ends the session when the app cancels in the middle of the work phase", () => {
+    expect(sessionStateAfterAppCancel(workSession, STARTED_AT + 10 * 60 * 1000)).toBeNull();
+    expect(sessionStateAfterAppCancel(workSession, WORK_ENDS_AT - TOLERANCE_MS - 1000)).toBeNull();
+  });
+
+  it("starts the break when the app's work period ends before the extension's alarm", () => {
+    const cancelledAt = WORK_ENDS_AT - 2000;
+    const kept = sessionStateAfterAppCancel(workSession, cancelledAt);
+    expect(kept).toMatchObject({
+      onBreak: true,
+      isRunning: true,
+      startTime: cancelledAt,
+      endTime: cancelledAt + BREAK_SECONDS * 1000,
+      appSessionEnded: true,
+    });
+  });
+
+  it("starts the break when the app's cancel arrives after the work phase ran out", () => {
+    const kept = sessionStateAfterAppCancel(workSession, WORK_ENDS_AT + 5000);
+    expect(kept?.onBreak).toBe(true);
+    expect(kept?.endTime).toBe(WORK_ENDS_AT + 5000 + BREAK_SECONDS * 1000);
+  });
+
+  it("keeps a break that has just started when the app's end-of-work cancel arrives late", () => {
+    const breakState = buildBreakState(workSession, WORK_ENDS_AT);
+    const kept = sessionStateAfterAppCancel(breakState, WORK_ENDS_AT + 3000);
+    expect(kept).toEqual({ ...breakState, appSessionEnded: true });
+  });
+
+  it("ends a break the app cancels well after it started", () => {
+    const breakState = buildBreakState(workSession, WORK_ENDS_AT);
+    expect(sessionStateAfterAppCancel(breakState, WORK_ENDS_AT + TOLERANCE_MS + 1000)).toBeNull();
+  });
+
+  it("ends a session without a break even at the end of the work phase", () => {
+    const noBreak = buildFocusSessionState({
+      workDuration: WORK_SECONDS,
+      breakDuration: 0,
+      onBreak: false,
+      now: STARTED_AT,
+    });
+    expect(sessionStateAfterAppCancel(noBreak, WORK_ENDS_AT - 1000)).toBeNull();
+  });
+
+  it("ends a paused session", () => {
+    const paused = { ...workSession, isRunning: false, timeLeft: 5 };
+    expect(sessionStateAfterAppCancel(paused, WORK_ENDS_AT - 1000)).toBeNull();
+  });
+
+  it("has nothing to keep when no session is stored", () => {
+    expect(sessionStateAfterAppCancel(undefined, STARTED_AT)).toBeNull();
+  });
+});
+
+describe("buildBreakState", () => {
+  it("starts a break of the session's break length and keeps the rest of the session", () => {
+    const session = buildFocusSessionState({
+      workDuration: 1500,
+      breakDuration: 300,
+      onBreak: false,
+      task: "write",
+      now: 1000,
+    });
+    expect(buildBreakState(session, 2_000_000)).toEqual({
+      ...session,
+      onBreak: true,
+      startTime: 2_000_000,
+      endTime: 2_000_000 + 300 * 1000,
+    });
+  });
+});
+
+describe("appStillRunsSession", () => {
+  it("is true for a session the app has not reported over", () => {
+    expect(appStillRunsSession({ started: true, onBreak: true })).toBe(true);
+  });
+
+  it("is false once the app has ended its side of the session", () => {
+    expect(appStillRunsSession({ started: true, onBreak: true, appSessionEnded: true })).toBe(
+      false,
+    );
+  });
+
+  it("is false for a session resumed after a pause during such a break", () => {
+    const paused = { onBreak: true, isRunning: false, timeLeft: 60, appSessionEnded: true };
+    expect(appStillRunsSession(buildResumedSessionState(paused, 1000))).toBe(false);
+  });
+
+  it("is true for the new session a later SESSION_START creates", () => {
+    expect(appStillRunsSession(buildSessionStateFromApp({ durationSeconds: 600 }, 1000))).toBe(
+      true,
+    );
   });
 });

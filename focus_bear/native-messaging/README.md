@@ -76,6 +76,16 @@ From the app:
 
 When the host connects to the app, it asks for the blocklist straight away, so the extension still gets it if the browser was opened first. If a session or focus break is already running, the app sends a `SESSION_START` with the time left (plus `SESSION_PAUSE` if it's paused), so closing and reopening the browser doesn't lose it. If the app closes, the host keeps trying to reconnect every 2 seconds.
 
+### Who ends a session
+
+A session started from the extension has a work phase and a break. The Mac and Windows apps have no break, so their session ends when the work phase does; the Linux app's session covers both.
+
+- A `SESSION_CANCEL` within 30 seconds of the end of the work phase (either side of it) means the app's work period is over: the extension starts or keeps its break. At any other time it ends the extension's session, break included.
+- When the break ends, the extension sends `REQUEST_SESSION_CANCEL` only if the app has not already reported that session over. After that it sends no pause, resume or cancel for the break either, because anything the app is running by then is a newer session.
+- A `SESSION_START` always replaces the extension's session, including a break in progress.
+
+Block-list entries are matched against the page's hostname: a domain (`x.com`) covers that host and its subdomains, and an entry without a dot (`netflix`) matches any hostname containing it. Schemes, paths, ports, `*` and a leading `www.` are ignored.
+
 ## If something's not working
 
 - **"Specified native messaging host not found"** in the service worker console means the host isn't registered, or the extension ID doesn't match. Run step 2 again with the right ID.
