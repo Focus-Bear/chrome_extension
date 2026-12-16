@@ -9,10 +9,20 @@
  */
 
 import { createServer, createConnection } from "net";
-import { existsSync, unlinkSync } from "fs";
+import { existsSync, mkdirSync, unlinkSync } from "fs";
+import { homedir } from "os";
+import { dirname, join } from "path";
 import { createInterface } from "readline";
 
-const SOCKET_PATH = process.platform === "win32" ? "\\\\.\\pipe\\focusbear" : "/tmp/focusbear.sock";
+// The same paths the real apps use: the Mac app's owner-only folder, Linux's /tmp, Windows' pipe.
+const SOCKET_PATH =
+  process.platform === "win32"
+    ? "\\\\.\\pipe\\focusbear"
+    : process.platform === "darwin"
+      ? join(homedir(), "Library", "Application Support", "FocusBear", "focusbear.sock")
+      : "/tmp/focusbear.sock";
+if (process.platform === "darwin")
+  mkdirSync(dirname(SOCKET_PATH), { recursive: true, mode: 0o700 });
 
 let blocklist = ["youtube.com", "reddit.com"];
 const clients = new Set();

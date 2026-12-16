@@ -5,13 +5,36 @@
  * Connects to Electron app via Unix socket for bidirectional communication
  */
 
-import { appendFileSync } from "fs";
+import { appendFileSync, existsSync } from "fs";
 import { createConnection } from "net";
-import { tmpdir } from "os";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
 
 // Windows uses a named pipe; macOS and Linux use a Unix domain socket.
-const SOCKET_PATH = process.platform === "win32" ? "\\\\.\\pipe\\focusbear" : "/tmp/focusbear.sock";
+const WINDOWS_PIPE_PATH = "\\\\.\\pipe\\focusbear";
+// The Mac app listens in the user's own owner-only folder (Mac-App PR 2893), not the shared /tmp,
+// where another user could create the name first.
+const MAC_SOCKET_PATH = join(
+  homedir(),
+  "Library",
+  "Application Support",
+  "FocusBear",
+  "focusbear.sock",
+);
+// Linux, and Mac app builds from before the per-user folder.
+const LEGACY_SOCKET_PATH = "/tmp/focusbear.sock";
+
+// Chosen again on every connection attempt, so whichever app build is running is found.
+function socketPath() {
+  if (process.platform === "win32") return WINDOWS_PIPE_PATH;
+  if (
+    process.platform === "darwin" &&
+    (existsSync(MAC_SOCKET_PATH) || !existsSync(LEGACY_SOCKET_PATH))
+  ) {
+    return MAC_SOCKET_PATH;
+  }
+  return LEGACY_SOCKET_PATH;
+}
 
 let appSocket = null;
 let isConnectedToApp = false;
@@ -71,9 +94,10 @@ function log(message) {
 
 // Connect to Electron app via Unix socket
 function connectToApp() {
-  log("Attempting to connect to Electron app socket...");
+  const path = socketPath();
+  log(`Attempting to connect to Electron app socket at ${path}...`);
 
-  appSocket = createConnection(SOCKET_PATH);
+  appSocket = createConnection(path);
   // Decode as UTF-8 across chunk boundaries so multi-byte characters are never split.
   appSocket.setEncoding("utf8");
 

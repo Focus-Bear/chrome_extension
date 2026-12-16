@@ -125,7 +125,7 @@ The extension does not communicate directly with the desktop application's inter
 | Operating System     | Local app connection                      | Native host registration |
 | -------------------- | ----------------------------------------- | ------------------------ |
 | Windows              | Named pipe: `\\.\pipe\focusbear`          | Windows registry entries point to native host manifest, launcher uses `host-launcher.cmd`  |
-| macOS                | Unix domain socket: `/tmp/focusbear.sock` | Per-browser native messaging manifest files and a shell launcher are written under the user's Library/Application Support directory.|
+| macOS                | Unix domain socket: `~/Library/Application Support/FocusBear/focusbear.sock` (owner-only folder; the host falls back to `/tmp/focusbear.sock` for older app builds) | Per-browser native messaging manifest files and a shell launcher are written under the user's Library/Application Support directory.|
 | Linux                | Unix domain socket: `/tmp/focusbear.sock` | Per-browser native messaging manifest files and a shell launcher are written under the user's home configuration directories.  |
 
 Chrome and other Chromium-based browsers use `allowed_origins` in the host manifest, while Firefox uses `allowed_extensions`. The registered manifest must allow the ID of the extension build being loaded. On Linux and macOS, the registration script can accept a Chrome extension ID to register Chromium-based browsers, while Firefox can be registered without that ID. For more detailed information, visit the operating system's desktop application repository.
