@@ -31,7 +31,7 @@ This sets it up for Firefox, Chrome and Opera GX. It uses the extension ID `incf
 node native-messaging/dev-register.js <your-extension-id>
 ```
 
-On Mac, run `node native-messaging/register-mac-host.js` instead. As on Linux, add your Chrome extension ID on the end to register Chrome as well.
+On Mac, the Focus Bear app registers its own host, so users install nothing: the app ships `FocusBearHost` (a small Swift version of `host.js`, inside `Focus Bear.app/Contents/MacOS`) and writes its manifest for every installed browser it supports each time it launches (Mac-App PR 2893). It only covers Chromium browsers once the extension's Chrome Web Store ID is in the app, and it never overwrites a manifest that points somewhere else. So to work on `host.js` itself, run `node native-messaging/register-mac-host.js` instead; as on Linux, add your Chrome extension ID on the end to register Chrome as well. To go back to the app's host, delete `com.focusbear.host.json` from the browser's `NativeMessagingHosts` folder and relaunch Focus Bear.
 
 On Linux, run `node native-messaging/register-linux-host.js` instead. Add your Chrome extension ID on the end to also register Chrome, Chromium, Brave and Opera. Without an ID, only Firefox is registered.
 
