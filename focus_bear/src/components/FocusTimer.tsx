@@ -90,6 +90,8 @@ const FocusTimer: React.FC = () => {
   const [isRunning, setIsRunning] = useState(false);
   const [onBreak, setOnBreak] = useState(false);
   const [started, setStarted] = useState(false);
+  // Set by the app for a session that stands in for a postponed routine: End Session replaces Pause.
+  const [stopsInsteadOfPausing, setStopsInsteadOfPausing] = useState(false);
 
   const intervalRef = useRef<number | null>(null);
   const [breakManuallySet, setBreakManuallySet] = useState(false);
@@ -113,6 +115,7 @@ const FocusTimer: React.FC = () => {
         setIsRunning(!!isRunning);
         setStarted(!!started);
         setOnBreak(!!onBreak);
+        setStopsInsteadOfPausing(!!saved.stopsInsteadOfPausing);
         setTimeLeft(remaining);
         setPhaseTotal((onBreak ? breakDuration : workDuration) ?? null);
       }
@@ -136,6 +139,7 @@ const FocusTimer: React.FC = () => {
         setIsRunning(false);
         setStarted(false);
         setOnBreak(false);
+        setStopsInsteadOfPausing(false);
         setBreakManuallySet(false);
         setPhaseTotal(null);
         setWorkMin((wm) => {
@@ -154,6 +158,7 @@ const FocusTimer: React.FC = () => {
         setIsRunning(!!isRunning);
         setStarted(!!started);
         setOnBreak(!!onBreak);
+        setStopsInsteadOfPausing(!!next.stopsInsteadOfPausing);
         setTimeLeft(remaining);
         setPhaseTotal((onBreak ? breakDuration : workDuration) ?? null);
       }
@@ -200,6 +205,7 @@ const FocusTimer: React.FC = () => {
       setIsRunning(false);
       setOnBreak(false);
       setStarted(false);
+      setStopsInsteadOfPausing(false);
       setBreakJustStarted(false);
       setBreakManuallySet(false);
       setPhaseTotal(null);
@@ -354,7 +360,13 @@ const FocusTimer: React.FC = () => {
             </div>
 
             <div className="ft-controls">
-              {isRunning ? (
+              {isRunning && stopsInsteadOfPausing ? (
+                // Like the app: a session standing in for a postponed routine is ended, not paused.
+                <button onClick={handleEnd} className="ft-ctrl ft-ctrl--ghost">
+                  <Square size={14} fill="currentColor" strokeWidth={0} />
+                  <span>End Session</span>
+                </button>
+              ) : isRunning ? (
                 <button onClick={handlePause} className="ft-ctrl ft-ctrl--secondary">
                   <Pause size={14} fill="currentColor" strokeWidth={0} />
                   <span>Pause</span>

@@ -8,6 +8,8 @@ export type FocusSessionState = {
   endTime?: number;
   timeLeft?: number;
   task?: string;
+  /** The app offers End Session instead of Pause for this session (it stands in for a postponed routine). */
+  stopsInsteadOfPausing?: boolean;
 };
 
 /** True only when a focus session is actively running — not on break, not paused, not absent. */
@@ -23,6 +25,7 @@ export function buildFocusSessionState(params: {
   task?: string;
   now?: number;
   remainingSeconds?: number;
+  stopsInsteadOfPausing?: boolean;
 }): FocusSessionState {
   const now = params.now ?? Date.now();
   const duration =
@@ -36,6 +39,7 @@ export function buildFocusSessionState(params: {
     isRunning: true,
     onBreak: params.onBreak,
     started: true,
+    ...(params.stopsInsteadOfPausing ? { stopsInsteadOfPausing: true } : {}),
   };
 }
 

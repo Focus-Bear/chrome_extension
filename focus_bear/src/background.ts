@@ -93,6 +93,7 @@ function connectNativeHost() {
         onBreak,
         task: message.intention,
         remainingSeconds: message.durationSeconds,
+        stopsInsteadOfPausing: message.stopsInsteadOfPausing === true,
       });
       browserApi.alarms.clear(ALARM_FOCUS_WORK);
       browserApi.alarms.clear(ALARM_FOCUS_BREAK);

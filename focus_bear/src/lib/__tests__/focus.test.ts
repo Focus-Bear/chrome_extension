@@ -59,6 +59,15 @@ describe("buildFocusSessionState", () => {
     expect(state.endTime).toBe(NOW + 25 * 60 * 1000);
   });
 
+  it("keeps the app's End-Session-instead-of-Pause flag only when it is set", () => {
+    const base = { workDuration: 600, breakDuration: 0, onBreak: false, now: NOW };
+    const stopOnly = buildFocusSessionState({ ...base, stopsInsteadOfPausing: true });
+    expect(stopOnly.stopsInsteadOfPausing).toBe(true);
+    expect(buildFocusSessionState(base)).not.toHaveProperty("stopsInsteadOfPausing");
+    const resumed = buildResumedSessionState({ ...stopOnly, isRunning: false, timeLeft: 300 }, NOW);
+    expect(resumed.stopsInsteadOfPausing).toBe(true);
+  });
+
   it("builds a break-phase session using breakDuration", () => {
     const state = buildFocusSessionState({
       workDuration: 25 * 60,
