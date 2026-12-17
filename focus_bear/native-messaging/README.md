@@ -67,12 +67,21 @@ From the extension:
 - `REQUEST_SESSION_START` with `durationSeconds`, `breakSeconds` and `task`
 - `REQUEST_SESSION_PAUSE`, `REQUEST_SESSION_RESUME`, `REQUEST_SESSION_CANCEL`
 
+From the host, when it connects to the app:
+
+- `NATIVE_HOST_CONNECTED` with `browser` and `protocolVersion` (the host's protocol version, a whole number, now `1`)
+
 From the app:
 
+- `PROTOCOL_VERSION` (Mac), the answer to `NATIVE_HOST_CONNECTED`: the app's `protocolVersion` and `appVersion` (the Focus Bear version, e.g. `3.36.599`, for the log only). The host logs both and warns if the versions differ, but keeps working
 - `BLOCKLIST_UPDATE` with the full blocklist in `data`
 - `WHITELIST_UPDATE` and `WHITELIST_RESPONSE`
-- `SESSION_START` with `durationSeconds` (time left), `totalSeconds` (full session length, for the timer ring), `breakSeconds`, `onBreak` and `intention` (the app's name for the task)
+- `SESSION_START` with `durationSeconds` (time left), `totalSeconds` (full session length, for the timer ring), `breakSeconds`, `onBreak` and `intention` (the app's name for the task). The Mac app adds `stopsInsteadOfPausing: true` for a session it ends rather than pauses; the popup then shows End Session instead of Pause
 - `SESSION_PAUSE`, `SESSION_RESUME`, `SESSION_CANCEL`
+- `REQUEST_RESULT` (Mac), the answer to every `REQUEST_SESSION_*`: `request`, `accepted`, and when refused a `reason` such as `STRICT`, `SUPER_STRICT` or `ROUTINE_RUNNING`. The popup explains the reason
+- `ERROR` with `error` (Mac), when the app couldn't use a line: not JSON, or a type it doesn't know. The host logs it; neither side ever answers an `ERROR`
+
+Anything marked (Mac) is optional: an app that never sends it (Windows, older Mac builds) works as before.
 
 When the host connects to the app, it asks for the blocklist straight away, so the extension still gets it if the browser was opened first. If a session or focus break is already running, the app sends a `SESSION_START` with the time left (plus `SESSION_PAUSE` if it's paused), so closing and reopening the browser doesn't lose it. If the app closes, the host keeps trying to reconnect every 2 seconds.
 

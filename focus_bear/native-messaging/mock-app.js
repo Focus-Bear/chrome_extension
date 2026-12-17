@@ -51,8 +51,12 @@ function handleMessage(socket, message) {
     case "GET_WHITELIST":
       send(socket, { type: "WHITELIST_RESPONSE", data: [] });
       break;
+    case "NATIVE_HOST_CONNECTED":
+      // Answer like the Mac app, so the host's protocol log line can be tried without it.
+      send(socket, { type: "PROTOCOL_VERSION", protocolVersion: 1, appVersion: "mock" });
+      break;
     default:
-      // NATIVE_HOST_CONNECTED, PING, WHITELIST_UPDATE, REQUEST_SESSION_* are logged only.
+      // PING, WHITELIST_UPDATE, REQUEST_SESSION_* are logged only.
       break;
   }
 }

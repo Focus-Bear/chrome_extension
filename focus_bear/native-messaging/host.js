@@ -24,6 +24,12 @@ const MAC_SOCKET_PATH = join(
 // Linux, and Mac app builds from before the per-user folder.
 const LEGACY_SOCKET_PATH = "/tmp/focusbear.sock";
 
+// The version of the host <-> app message protocol this host speaks, sent with
+// NATIVE_HOST_CONNECTED. The Mac app answers with PROTOCOL_VERSION (its own number plus the Focus
+// Bear version, for this log). Raise it when a message changes in a way the app has to know about.
+// An app that doesn't answer (Windows, older Mac builds) is simply logged as not saying.
+const PROTOCOL_VERSION = 1;
+
 // Chosen again on every connection attempt, so whichever app build is running is found.
 function socketPath() {
   if (process.platform === "win32") return WINDOWS_PIPE_PATH;
@@ -107,7 +113,11 @@ function connectToApp() {
 
     // Send initial handshake — include cached browser ID if known (covers reconnects)
     appSocket.write(
-      JSON.stringify({ type: "NATIVE_HOST_CONNECTED", browser: cachedBrowserId }) + "\n",
+      JSON.stringify({
+        type: "NATIVE_HOST_CONNECTED",
+        browser: cachedBrowserId,
+        protocolVersion: PROTOCOL_VERSION,
+      }) + "\n",
     );
 
     // The browser often starts the host before the app is running, so any early
@@ -131,7 +141,20 @@ function connectToApp() {
         const message = JSON.parse(line);
         log(`Received from app: ${JSON.stringify(message)}`);
 
-        if (message.type === "BLOCKLIST_UPDATE") {
+        if (message.type === "PROTOCOL_VERSION") {
+          const appVersion = message.appVersion ? ` (Focus Bear ${message.appVersion})` : "";
+          if (message.protocolVersion === PROTOCOL_VERSION) {
+            log(`App speaks protocol ${message.protocolVersion}${appVersion}`);
+          } else {
+            log(
+              `Protocol mismatch: app speaks ${message.protocolVersion}${appVersion}, ` +
+                `host speaks ${PROTOCOL_VERSION}; newer messages may be ignored`,
+            );
+          }
+        } else if (message.type === "ERROR") {
+          // Logged only, never answered, so the app and host can't bounce errors back and forth.
+          log(`App reported an error: ${message.error}`);
+        } else if (message.type === "BLOCKLIST_UPDATE") {
           log(`Forwarding blocklist update to extension (${message.data.length} entries)`);
           sendMessage({
             type: "BLOCKLIST_UPDATE",
