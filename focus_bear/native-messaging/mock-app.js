@@ -53,7 +53,12 @@ function handleMessage(socket, message) {
       break;
     case "NATIVE_HOST_CONNECTED":
       // Answer like the Mac app, so the host's protocol log line can be tried without it.
-      send(socket, { type: "PROTOCOL_VERSION", protocolVersion: 1, appVersion: "mock" });
+      send(socket, {
+        type: "PROTOCOL_VERSION",
+        protocolVersion: 1,
+        capabilities: ["request_result", "stops_instead_of_pausing"],
+        appVersion: "mock",
+      });
       break;
     default:
       // PING, WHITELIST_UPDATE, REQUEST_SESSION_* are logged only.

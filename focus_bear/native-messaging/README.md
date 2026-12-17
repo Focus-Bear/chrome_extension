@@ -69,11 +69,11 @@ From the extension:
 
 From the host, when it connects to the app:
 
-- `NATIVE_HOST_CONNECTED` with `browser` and `protocolVersion` (the host's protocol version, a whole number, now `1`)
+- `NATIVE_HOST_CONNECTED` with `browser`, `protocolVersion` and `capabilities`: what the extension said in its last `PING`, or `null` before its first one. The host has no version of its own; it passes on the extension's, and does the same in every `PING` it forwards. An extension that doesn't send a `protocolVersion` speaks version 1 (sessions and block lists); version 2 adds tab reporting (`TAB_URL` / `NAVIGATE_TAB`).
 
 From the app:
 
-- `PROTOCOL_VERSION` (Mac), the answer to `NATIVE_HOST_CONNECTED`: the app's `protocolVersion` and `appVersion` (the Focus Bear version, e.g. `3.36.599`, for the log only). The host logs both and warns if the versions differ, but keeps working
+- `PROTOCOL_VERSION` (Mac), the answer to `NATIVE_HOST_CONNECTED`: the app's `protocolVersion` (now `1`), its `capabilities` (`request_result`: every session request gets a `REQUEST_RESULT`; `stops_instead_of_pausing`: `SESSION_START` says when a session can't be paused) and `appVersion` (the Focus Bear version, e.g. `3.36.599`). The host only logs it; the app logs how the extension's version compares with its own. Different versions are normal: each side uses only what both support.
 - `BLOCKLIST_UPDATE` with the full blocklist in `data`
 - `WHITELIST_UPDATE` and `WHITELIST_RESPONSE`
 - `SESSION_START` with `durationSeconds` (time left), `totalSeconds` (full session length, for the timer ring), `breakSeconds`, `onBreak` and `intention` (the app's name for the task). The Mac app adds `stopsInsteadOfPausing: true` for a session it ends rather than pauses; the popup then shows End Session instead of Pause

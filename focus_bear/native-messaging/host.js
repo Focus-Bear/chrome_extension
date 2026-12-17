@@ -24,12 +24,6 @@ const MAC_SOCKET_PATH = join(
 // Linux, and Mac app builds from before the per-user folder.
 const LEGACY_SOCKET_PATH = "/tmp/focusbear.sock";
 
-// The version of the host <-> app message protocol this host speaks, sent with
-// NATIVE_HOST_CONNECTED. The Mac app answers with PROTOCOL_VERSION (its own number plus the Focus
-// Bear version, for this log). Raise it when a message changes in a way the app has to know about.
-// An app that doesn't answer (Windows, older Mac builds) is simply logged as not saying.
-const PROTOCOL_VERSION = 1;
-
 // Chosen again on every connection attempt, so whichever app build is running is found.
 function socketPath() {
   if (process.platform === "win32") return WINDOWS_PIPE_PATH;
@@ -45,6 +39,9 @@ function socketPath() {
 let appSocket = null;
 let isConnectedToApp = false;
 let cachedBrowserId = null;
+// Tab reporting (TAB_URL / NAVIGATE_TAB), announced by the extension in its PING.
+let cachedProtocolVersion = null;
+let cachedCapabilities = null;
 let pendingBlocklistCallback = null;
 let pendingBlocklistTimeout = null;
 
@@ -116,7 +113,8 @@ function connectToApp() {
       JSON.stringify({
         type: "NATIVE_HOST_CONNECTED",
         browser: cachedBrowserId,
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: cachedProtocolVersion,
+        capabilities: cachedCapabilities,
       }) + "\n",
     );
 
@@ -142,15 +140,13 @@ function connectToApp() {
         log(`Received from app: ${JSON.stringify(message)}`);
 
         if (message.type === "PROTOCOL_VERSION") {
+          // The Mac app's answer to NATIVE_HOST_CONNECTED, for this log only. The host has no
+          // version of its own: protocolVersion and capabilities describe the extension.
           const appVersion = message.appVersion ? ` (Focus Bear ${message.appVersion})` : "";
-          if (message.protocolVersion === PROTOCOL_VERSION) {
-            log(`App speaks protocol ${message.protocolVersion}${appVersion}`);
-          } else {
-            log(
-              `Protocol mismatch: app speaks ${message.protocolVersion}${appVersion}, ` +
-                `host speaks ${PROTOCOL_VERSION}; newer messages may be ignored`,
-            );
-          }
+          const capabilities = Array.isArray(message.capabilities) && message.capabilities.length
+            ? `, capabilities: ${message.capabilities.join(", ")}`
+            : "";
+          log(`App speaks protocol ${message.protocolVersion}${appVersion}${capabilities}`);
         } else if (message.type === "ERROR") {
           // Logged only, never answered, so the app and host can't bounce errors back and forth.
           log(`App reported an error: ${message.error}`);
@@ -285,6 +281,8 @@ readMessage((message) => {
     case "PING":
       log("Received ping, sending pong");
       if (message.browser) cachedBrowserId = message.browser;
+      if (message.protocolVersion) cachedProtocolVersion = message.protocolVersion;
+      if (Array.isArray(message.capabilities)) cachedCapabilities = message.capabilities;
       sendMessage({
         type: "PONG",
         timestamp: Date.now(),
@@ -295,6 +293,8 @@ readMessage((message) => {
           JSON.stringify({
             type: "PING",
             browser: cachedBrowserId || "unknown",
+            protocolVersion: cachedProtocolVersion,
+            capabilities: cachedCapabilities,
             timestamp: Date.now(),
           }) + "\n",
         );
