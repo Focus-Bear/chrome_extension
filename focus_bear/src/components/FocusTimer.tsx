@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Play, Pause, Square } from "lucide-react";
 import "./FocusTimer.css";
+import {
+  REFUSAL_NOTICE_MS,
+  isRecentRefusal,
+  refusalMessage,
+  type SessionRefusal,
+} from "../lib/requestResult.js";
 
 // ─── Constants ────────────────────────────────────────────────────────
 const DEFAULT_WORK_MIN = 25;
@@ -92,6 +98,9 @@ const FocusTimer: React.FC = () => {
   const [started, setStarted] = useState(false);
   // Set by the app for a session that stands in for a postponed routine: End Session replaces Pause.
   const [stopsInsteadOfPausing, setStopsInsteadOfPausing] = useState(false);
+  // The app's reason for turning down our last request, shown for a short while.
+  const [refusal, setRefusal] = useState<SessionRefusal | null>(null);
+  const refusalRef = useRef<HTMLParagraphElement | null>(null);
 
   const intervalRef = useRef<number | null>(null);
   const [breakManuallySet, setBreakManuallySet] = useState(false);
@@ -122,6 +131,44 @@ const FocusTimer: React.FC = () => {
       setLoading(false);
     });
   }, []);
+
+  // A refusal from the app: shown if it is recent, also when the popup opens just after it.
+  useEffect(() => {
+    chrome.storage.local.get("sessionRefusal", (data) => {
+      if (isRecentRefusal(data.sessionRefusal)) setRefusal(data.sessionRefusal);
+    });
+    const handler = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      areaName: string,
+    ) => {
+      if (areaName !== "local" || !changes.sessionRefusal) return;
+      const next = changes.sessionRefusal.newValue;
+      setRefusal(isRecentRefusal(next) ? next : null);
+    };
+    chrome.storage.onChanged.addListener(handler);
+    return () => chrome.storage.onChanged.removeListener(handler);
+  }, []);
+
+  // The refusal sits under the buttons, below the fold on the start screen, so scroll it into view
+  // when it appears, and again when the popup switches screens (a refused start returns to setup).
+  useEffect(() => {
+    if (!refusal || loading) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    refusalRef.current?.scrollIntoView({
+      block: "nearest",
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  }, [refusal, started, loading]);
+
+  // Hide the refusal once it has been on screen long enough.
+  useEffect(() => {
+    if (!refusal) return;
+    const t = window.setTimeout(
+      () => setRefusal(null),
+      Math.max(refusal.at + REFUSAL_NOTICE_MS - Date.now(), 0),
+    );
+    return () => clearTimeout(t);
+  }, [refusal]);
 
   // Sync with external changes
   useEffect(() => {
@@ -194,13 +241,19 @@ const FocusTimer: React.FC = () => {
     prevOnBreakRef.current = onBreak;
   }, [onBreak]);
 
-  const handlePause = () =>
+  // Each new request replaces the notice about the previous one.
+  const handlePause = () => {
+    setRefusal(null);
     chrome.runtime.sendMessage({ action: "pauseFocusSession" }, () => setIsRunning(false));
+  };
 
-  const handleResume = () =>
+  const handleResume = () => {
+    setRefusal(null);
     chrome.runtime.sendMessage({ action: "resumeFocusSession" }, () => setIsRunning(true));
+  };
 
-  const handleEnd = () =>
+  const handleEnd = () => {
+    setRefusal(null);
     chrome.runtime.sendMessage({ action: "resetFocusSession" }, () => {
       setIsRunning(false);
       setOnBreak(false);
@@ -212,9 +265,11 @@ const FocusTimer: React.FC = () => {
       setBreakMin(Math.max(1, Math.round(workMin / 5)));
       setTimeLeft(workMin * 60);
     });
+  };
 
   const handleStart = () => {
     if (!task.trim()) return;
+    setRefusal(null);
     chrome.runtime.sendMessage(
       {
         action: "startFocusSession",
@@ -231,6 +286,12 @@ const FocusTimer: React.FC = () => {
       },
     );
   };
+
+  const refusalNotice = refusal ? (
+    <p ref={refusalRef} className="ft-refusal" role="status" aria-live="polite">
+      {refusalMessage(refusal)}
+    </p>
+  ) : null;
 
   const totalDuration = phaseTotal || (onBreak ? breakMin : workMin) * 60;
   const progress = totalDuration > 0 ? 1 - timeLeft / totalDuration : 0;
@@ -306,6 +367,7 @@ const FocusTimer: React.FC = () => {
               <span>Start Focus Session</span>
             </button>
             {!task.trim() && <p className="ft-helper">Enter a task above to begin.</p>}
+            {refusalNotice}
           </div>
         ) : !loading ? (
           // ─── ACTIVE TIMER VIEW ──────────────────────────────────────
@@ -385,6 +447,7 @@ const FocusTimer: React.FC = () => {
               )}
             </div>
 
+            {refusalNotice}
             {!onBreak && isRunning && (
               <p className="ft-active-hint">Followed by a {breakMin}-min break</p>
             )}

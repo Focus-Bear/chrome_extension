@@ -5,6 +5,7 @@ import {
   buildResumedSessionState,
 } from "./lib/focus.js";
 import { urlIsBlocklisted, buildBlockedUrl } from "./lib/blocklist.js";
+import { clearsRefusal, endsBrowserSession, refusalFromResult } from "./lib/requestResult.js";
 import { browserApi } from "./lib/browserApi.js";
 
 // Fires on a real install or version-upgrade. (only when you first load or bump the version field in manifest.json)
@@ -76,6 +77,9 @@ function connectNativeHost() {
   nativePort.postMessage({ type: "PING", browser: browserName });
 
   nativePort.onMessage.addListener((message: any) => {
+    if (clearsRefusal(message.type)) {
+      browserApi.storage.local.remove("sessionRefusal");
+    }
     if (message.type === "BLOCKLIST_RESPONSE" || message.type === "BLOCKLIST_UPDATE") {
       browserApi.storage.local.get("blocklist", (data) => {
         const existing: string[] = data.blocklist || [];
@@ -129,6 +133,22 @@ function connectNativeHost() {
       browserApi.storage.local.remove("focusSessionState", () => {
         console.log("[FocusBear] Session cancelled from app");
       });
+    } else if (message.type === "REQUEST_RESULT") {
+      // The app's answer to our last request. A refusal is kept for the popup to explain;
+      // an accepted request clears any earlier one.
+      const sessionRefusal = refusalFromResult(message);
+      if (sessionRefusal) {
+        if (endsBrowserSession(sessionRefusal)) {
+          // No focus session during the routine: drop the one the popup started or resumed before asking.
+          browserApi.alarms.clear(ALARM_FOCUS_WORK);
+          browserApi.alarms.clear(ALARM_FOCUS_BREAK);
+          browserApi.storage.local.remove("focusSessionState");
+        }
+        browserApi.storage.local.set({ sessionRefusal });
+        console.log("[FocusBear] App refused", sessionRefusal.request, sessionRefusal.reason);
+      } else {
+        browserApi.storage.local.remove("sessionRefusal");
+      }
     }
   });
 

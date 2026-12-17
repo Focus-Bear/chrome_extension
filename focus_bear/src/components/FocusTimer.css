@@ -549,6 +549,19 @@
   text-align: center;
 }
 
+/* Why the app turned down the last request (REQUEST_RESULT). */
+.ft-refusal {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ft-orange-50);
+  color: var(--ft-orange-800);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+}
+
 /* ─── Loading / fade-in ───────────────────────────────────────────── */
 .ft-content--loading {
   /* Empty — no content rendered, popup stays compact */

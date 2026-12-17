@@ -165,9 +165,13 @@ function connectToApp() {
             sendMessage({ type: "BLOCKLIST_UPDATE", data: message.data, timestamp: Date.now() });
           }
         } else if (
-          ["SESSION_START", "SESSION_PAUSE", "SESSION_RESUME", "SESSION_CANCEL"].includes(
-            message.type,
-          )
+          [
+            "SESSION_START",
+            "SESSION_PAUSE",
+            "SESSION_RESUME",
+            "SESSION_CANCEL",
+            "REQUEST_RESULT",
+          ].includes(message.type)
         ) {
           log(`Forwarding ${message.type} to extension`);
           sendMessage(message);
