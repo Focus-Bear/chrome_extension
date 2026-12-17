@@ -5,17 +5,43 @@
  * Connects to Electron app via Unix socket for bidirectional communication
  */
 
-import { appendFileSync } from "fs";
+import { appendFileSync, existsSync } from "fs";
 import { createConnection } from "net";
-import { tmpdir } from "os";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
 
 // Windows uses a named pipe; macOS and Linux use a Unix domain socket.
-const SOCKET_PATH = process.platform === "win32" ? "\\\\.\\pipe\\focusbear" : "/tmp/focusbear.sock";
+const WINDOWS_PIPE_PATH = "\\\\.\\pipe\\focusbear";
+// The Mac app listens in the user's own owner-only folder (Mac-App PR 2893), not the shared /tmp,
+// where another user could create the name first.
+const MAC_SOCKET_PATH = join(
+  homedir(),
+  "Library",
+  "Application Support",
+  "FocusBear",
+  "focusbear.sock",
+);
+// Linux, and Mac app builds from before the per-user folder.
+const LEGACY_SOCKET_PATH = "/tmp/focusbear.sock";
+
+// Chosen again on every connection attempt, so whichever app build is running is found.
+function socketPath() {
+  if (process.platform === "win32") return WINDOWS_PIPE_PATH;
+  if (
+    process.platform === "darwin" &&
+    (existsSync(MAC_SOCKET_PATH) || !existsSync(LEGACY_SOCKET_PATH))
+  ) {
+    return MAC_SOCKET_PATH;
+  }
+  return LEGACY_SOCKET_PATH;
+}
 
 let appSocket = null;
 let isConnectedToApp = false;
 let cachedBrowserId = null;
+// Tab reporting (TAB_URL / NAVIGATE_TAB), announced by the extension in its PING.
+let cachedProtocolVersion = null;
+let cachedCapabilities = null;
 let pendingBlocklistCallback = null;
 let pendingBlocklistTimeout = null;
 
@@ -71,9 +97,10 @@ function log(message) {
 
 // Connect to Electron app via Unix socket
 function connectToApp() {
-  log("Attempting to connect to Electron app socket...");
+  const path = socketPath();
+  log(`Attempting to connect to Electron app socket at ${path}...`);
 
-  appSocket = createConnection(SOCKET_PATH);
+  appSocket = createConnection(path);
   // Decode as UTF-8 across chunk boundaries so multi-byte characters are never split.
   appSocket.setEncoding("utf8");
 
@@ -83,7 +110,12 @@ function connectToApp() {
 
     // Send initial handshake — include cached browser ID if known (covers reconnects)
     appSocket.write(
-      JSON.stringify({ type: "NATIVE_HOST_CONNECTED", browser: cachedBrowserId }) + "\n",
+      JSON.stringify({
+        type: "NATIVE_HOST_CONNECTED",
+        browser: cachedBrowserId,
+        protocolVersion: cachedProtocolVersion,
+        capabilities: cachedCapabilities,
+      }) + "\n",
     );
 
     // The browser often starts the host before the app is running, so any early
@@ -107,7 +139,18 @@ function connectToApp() {
         const message = JSON.parse(line);
         log(`Received from app: ${JSON.stringify(message)}`);
 
-        if (message.type === "BLOCKLIST_UPDATE") {
+        if (message.type === "PROTOCOL_VERSION") {
+          // The Mac app's answer to NATIVE_HOST_CONNECTED, for this log only. The host has no
+          // version of its own: protocolVersion and capabilities describe the extension.
+          const appVersion = message.appVersion ? ` (Focus Bear ${message.appVersion})` : "";
+          const capabilities = Array.isArray(message.capabilities) && message.capabilities.length
+            ? `, capabilities: ${message.capabilities.join(", ")}`
+            : "";
+          log(`App speaks protocol ${message.protocolVersion}${appVersion}${capabilities}`);
+        } else if (message.type === "ERROR") {
+          // Logged only, never answered, so the app and host can't bounce errors back and forth.
+          log(`App reported an error: ${message.error}`);
+        } else if (message.type === "BLOCKLIST_UPDATE") {
           log(`Forwarding blocklist update to extension (${message.data.length} entries)`);
           sendMessage({
             type: "BLOCKLIST_UPDATE",
@@ -141,9 +184,13 @@ function connectToApp() {
             sendMessage({ type: "BLOCKLIST_UPDATE", data: message.data, timestamp: Date.now() });
           }
         } else if (
-          ["SESSION_START", "SESSION_PAUSE", "SESSION_RESUME", "SESSION_CANCEL"].includes(
-            message.type,
-          )
+          [
+            "SESSION_START",
+            "SESSION_PAUSE",
+            "SESSION_RESUME",
+            "SESSION_CANCEL",
+            "REQUEST_RESULT",
+          ].includes(message.type)
         ) {
           log(`Forwarding ${message.type} to extension`);
           sendMessage(message);
@@ -234,6 +281,8 @@ readMessage((message) => {
     case "PING":
       log("Received ping, sending pong");
       if (message.browser) cachedBrowserId = message.browser;
+      if (message.protocolVersion) cachedProtocolVersion = message.protocolVersion;
+      if (Array.isArray(message.capabilities)) cachedCapabilities = message.capabilities;
       sendMessage({
         type: "PONG",
         timestamp: Date.now(),
@@ -244,6 +293,8 @@ readMessage((message) => {
           JSON.stringify({
             type: "PING",
             browser: cachedBrowserId || "unknown",
+            protocolVersion: cachedProtocolVersion,
+            capabilities: cachedCapabilities,
             timestamp: Date.now(),
           }) + "\n",
         );
